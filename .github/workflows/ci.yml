@@ -85,3 +85,47 @@ jobs:
       - name: Teardown Infrastructure
         if: always()
         run: docker compose -f docker-compose.ci.yml down -v
+
+  # 3. Сборка и публикация проверенных Docker-образов в GitHub Container Registry
+  build-and-push:
+    name: Build & Push (${{ matrix.service }})
+    needs: integration-e2e
+    # Публикуем образы только при пуше в main/master (не при открытии PR)
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # Необходимо для пуша в ghcr.io
+
+    strategy:
+      matrix:
+        service: [account, auth, transaction]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}/${{ matrix.service }}
+          tags: |
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          file: ./${{ matrix.service }}/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
